@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="theme-color" content="#295a70" />
+    <meta
+      name="description"
+      content="An ocean of anonymous letters folded into paper boats."
+    />
+    <link rel="icon" href="/boat.svg" type="image/svg+xml" />
+    <title>Paper Boats</title>
+  </head>
+  <body>
+    <main id="experience">
+      <canvas id="water" aria-hidden="true"></canvas>
+      <canvas id="scene" aria-hidden="true"></canvas>
+      <div id="boats" aria-label="Passing boats"></div>
+      <header id="masthead">
+        <h1><span data-icon="boat" aria-hidden="true"></span>Paper Boats</h1>
+        <div class="tools" aria-label="Ocean controls">
+          <button
+            id="collection"
+            class="icon-button"
+            aria-label="Kept letters"
+            title="Kept letters"
+            data-icon="book"
+          ></button>
+          <button
+            id="sound"
+            class="icon-button"
+            aria-label="Turn sound on"
+            aria-pressed="false"
+            title="Sound"
+            data-icon="mute"
+          ></button>
+          <button
+            id="about"
+            class="icon-button"
+            aria-label="About Paper Boats"
+            title="About"
+            data-icon="info"
+          ></button>
+        </div>
+      </header>
+      <footer id="shore">
+        <button id="mode" class="mode" hidden></button>
+        <div class="write-control">
+          <p id="ocean-status" role="status"></p>
+          <button id="write" class="write" type="button">
+            <span data-icon="pen" aria-hidden="true"></span>Write a letter
+          </button>
+        </div>
+        <button
+          id="quiet"
+          class="icon-button"
+          aria-label="Enter quiet mode"
+          title="Quiet mode"
+          data-icon="quiet"
+          aria-pressed="false"
+        ></button>
+      </footer>
+      <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+      <div id="animation-ui" hidden>
+        <p id="fold-status" role="status"></p>
+        <button id="skip" class="text-button" type="button">
+          Skip folding
+        </button>
+        <button id="release" class="write" type="button" hidden>
+          <span data-icon="boat" aria-hidden="true"></span>Release boat
+        </button>
+        <button id="unfold" class="text-button" type="button" hidden>
+          Unfold again
+        </button>
+      </div>
+      <div class="sr-only" id="announcer" aria-live="polite"></div>
+    </main>
+    <noscript>Enable JavaScript to enter the ocean.</noscript>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

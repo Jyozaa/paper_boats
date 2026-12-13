@@ -1,0 +1,29 @@
+{
+  "name": "paper-boats",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.16"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "api": "node --env-file-if-exists=.env server/local.js",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/local.js --production",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.js",
+    "test:browser": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0",
+    "eslint": "10.15.0",
+    "prettier": "3.10.2",
+    "typescript": "6.0.3",
+    "vite": "7.3.8",
+    "wrangler": "4.173.1"
+  }
+}
