@@ -4,12 +4,12 @@ Paper Boats is a fullscreen pixel-art ocean. Write an anonymous letter, fold it 
 
 ![Desktop sample ocean at 1536 × 1024](screenshots/ocean.jpg)
 
-![Writing on notebook paper](screenshots/writing.jpg)
+![Writing on white paper](screenshots/writing.jpg)
 
 <table>
   <tr>
     <td><img src="screenshots/portrait.jpg" width="330" alt="Sample ocean in a portrait viewport"></td>
-    <td><img src="screenshots/reading.jpg" width="330" alt="Floral sample letter on a phone"></td>
+    <td><img src="screenshots/reading.jpg" width="330" alt="An unfolded white sample letter on a phone"></td>
   </tr>
 </table>
 
@@ -70,9 +70,9 @@ For a local Cloudflare runtime, omit the real database ID and run `npx wrangler 
 
 ## How it works
 
-- **Water.** A full-viewport WebGL fragment shader combines moving value noise, warped wave phases, anisotropic pixel blocks, and broken foam and glint masks. It renders to a small back buffer with nearest-neighbour presentation. A Canvas 2D fallback uses fewer layers. The renderer slows or pauses where supported by reduced-motion preference, page visibility, or observed frame pacing. [WebGL best practices](https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API/WebGL_best_practices) · [Fractal Brownian motion](https://thebookofshaders.com/13/)
-- **Boats.** Client-side drift samples a slowly varying spatial field. Damped velocity and pairwise soft separation run independently of the network. Quantised rocking frames reuse the folded mesh and paper material. Broken rings, contact shadows, and streaked reflections respond to boat motion and water interactions. An expired or withdrawn letter is removed when discovery or collection validation detects it.
-- **Origami.** Two triangulated halves carry material coordinates through seven hand-authored folding poses. A hinge projection anchors the first fold. The corners, flaps, hat, diamonds, and final pull use layered 2D poses. The animation is reversible and its final pose generates the floating boat. A reduced-motion preference skips the foreground sequence and freezes drift. [Traditional paper boat instructions](https://origami.guide/origami-vehicles/origami-boats/traditional-origami-boat/)
+- **Water.** The WebGL shader uses overlapping fields of coastal blue, broken crests and occasional glints. A Canvas 2D renderer uses the same world projection during WebGL startup failure or context loss. Wheel, pinch and the zoom controls change the ocean view from 70% to 150%. The percentage button restores the default view. [WebGL best practices](https://developer.mozilla.org/en-US/docs/Web/API/WebGL_API/WebGL_best_practices) · [Fractal Brownian motion](https://thebookofshaders.com/13/)
+- **Boats.** Damped drift and pairwise separation run in world coordinates. Each white hull rolls around its keel. The same pose locates its thin contact shadow, trailing pixel strokes, and pickup or landing. The accessible target stays usable even at the smallest zoom. Existing material values are normalized in the renderer and new releases use the compatible plain value.
+- **Origami.** The paper follows a fixed crease map. The half, corners, brim and lower points rotate around hinges. Linked triangular surfaces form both diamond collapses, and the final opening uses a connected hull pose. A depth buffer controls overlap and shades creases on the paper. The reversible animation and the native reader share one measured sheet and its pixel outline. Reduced motion bypasses the folds and sway. [Traditional paper boat instructions](https://origami.guide/origami-vehicles/origami-boats/traditional-origami-boat/)
 - **Sound.** The ocean bed uses a crossfaded lapping-water recording. A pair of gently filtered and panned gull calls takes turns at irregular intervals of roughly 35–114 seconds. Paper rustle and water-contact sounds are synthesised. Playback starts after a gesture and stays silent by default. Sound preferences persist, and hidden tabs suspend the mix. [Web Audio autoplay guidance](https://developer.mozilla.org/en-US/docs/Web/Media/Guides/Autoplay)
 - **Circulation.** Visitors share approved letters through the database and each device simulates its own ocean. An indexed random starting point samples available releases in batches. Recently discovered IDs are excluded temporarily and author-owned letters stay out of that browser's discovery pool. The reader can return a boat without modifying its publication state.
 
@@ -82,7 +82,7 @@ The API exposes plain text, material, and approximate age for approved letters. 
 
 An HTTP-only ownership cookie authorizes withdrawal, and the database stores its hash. Shared saved copies keep message IDs on the current browser and check availability when opened. Clearing browser data removes the draft, collection, and ownership credential. The moderator can remove a letter for a visitor who loses that credential. The service cannot recall copies made outside Paper Boats.
 
-The server screens size, control characters, common contact patterns, and links. Human review is the publication gate for harassment, exploitation, threats, impersonation, and personal information. Keep a moderator available before opening submissions. The fold is an authored projection with affine texture mapping. It approximates paper curvature and occlusion visually. Performance depends on device, browser, and viewport.
+The server screens size, control characters, common contact patterns, and links. Human review is the publication gate for harassment, exploitation, threats, impersonation, and personal information. Keep a moderator available before opening submissions. The fold uses rigid hinge rotations and linked panels, with an art-directed final opening. Its stepped cast shadows approximate real paper lighting. Performance depends on device, browser, and viewport.
 
 ## Verification
 
@@ -96,4 +96,4 @@ npm run test:browser
 npx wrangler deploy --dry-run
 ```
 
-Browser tests use Google Chrome and isolated contexts with a disposable SQLite service. The service tests exercise review gates, ownership, reports, annotation visibility, origin checks, invalid input, idempotency, throttling and retention. See [visual QA notes](docs/visual-qa.md) and [asset credits](ASSETS.md).
+Browser tests use Google Chrome and isolated contexts with a disposable SQLite service. They cover touch and keyboard discovery, anchored zoom, paper handoff, legacy white paper, WebGL fallback and the two-visitor moderation flow. The service tests exercise review gates, ownership, reports, annotation visibility, origin checks, invalid input, idempotency, throttling and retention. See [visual QA notes](docs/visual-qa.md) and [asset credits](ASSETS.md).

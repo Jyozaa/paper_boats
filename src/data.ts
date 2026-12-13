@@ -2,58 +2,49 @@ import type {
   BoatMeta,
   Letter,
   OwnedLetter,
-  Paper,
   Submission,
   SubmissionStatus,
   ValidatedCopies,
 } from "./contracts";
 
 const day = 86400000;
-const sampleTexts: [Paper, number, string][] = [
+const sampleTexts: [number, string][] = [
   [
-    "notebook",
     5,
     "Our library used to put a wooden box of pencils by the door. I always took the shortest one. It felt nice to give a pencil a little more time.",
   ],
   [
-    "kraft",
     62,
     "My grandfather kept spare buttons in a tin that smelled like oranges. When I found it again, none of the buttons matched anything I owned. I kept the tin.",
   ],
   [
-    "floral",
     12,
     "The basil on my windowsill has finally put out another leaf. I turned the pot a little towards the morning light.",
   ],
   [
-    "ivory",
     1,
     "Someone on the bus opened an umbrella indoors and we all laughed. I thought about it all the way home.",
   ],
   [
-    "blue",
     25,
     "There’s a moment just before the kettle boils when the whole kitchen seems to go quiet. I like being awake for it.",
   ],
   [
-    "ivory",
     10,
     "I taught my niece to skip a stone. We counted the ones that sank straight away, too.",
   ],
   [
-    "kraft",
     3,
     "On Tuesdays the bakery makes too many rolls. The baker puts two in my bag and charges me for one.",
   ],
   [
-    "notebook",
     48,
     "The first time I saw snow I thought the whole street had forgotten how to make a sound.",
   ],
 ];
-const samples: Letter[] = sampleTexts.map(([paper, age, body], index) => ({
+const samples: Letter[] = sampleTexts.map(([age, body], index) => ({
   id: `sample-${index + 1}`,
-  paper,
+  paper: "ivory",
   body,
   created: Date.now() - age * day,
   sample: true,
@@ -96,11 +87,14 @@ export class NetworkError extends Error {
 let session: Promise<{ ok: true }> | undefined;
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   let response;
+  const timeout = AbortSignal.timeout(8000);
   try {
     response = await fetch(`/api/${path}`, {
       cache: "no-store",
       ...options,
-      signal: AbortSignal.timeout(8000),
+      signal: options.signal
+        ? AbortSignal.any([timeout, options.signal])
+        : timeout,
       headers: options.body
         ? { "Content-Type": "application/json" }
         : undefined,
@@ -146,7 +140,8 @@ export const remote = {
     request<{ boats: BoatMeta[]; accepting: boolean; annotations: boolean }>(
       `boats?seen=${[...seen].slice(-36).join(",")}`,
     ),
-  read: (id: string) => request<Letter>(`boats/${id}`),
+  read: (id: string, signal?: AbortSignal) =>
+    request<Letter>(`boats/${id}`, { signal }),
   kept: (ids: string[]) =>
     request<ValidatedCopies>(`kept?ids=${ids.join(",")}`),
   mine: () => request<{ boats: OwnedLetter[] }>("mine"),
@@ -159,11 +154,15 @@ export const remote = {
   withdraw: (id: string) => change<{ ok: true }>(`boats/${id}`, "DELETE"),
 };
 
-export async function readLetter(id: string, demo: boolean): Promise<Letter> {
+export async function readLetter(
+  id: string,
+  demo: boolean,
+  signal?: AbortSignal,
+): Promise<Letter> {
   if (demo) {
     const letter = samples.find((sample) => sample.id === id);
     if (letter) return letter;
     throw new NetworkError("This sample boat is no longer available.", 404);
   }
-  return remote.read(id);
+  return remote.read(id, signal);
 }

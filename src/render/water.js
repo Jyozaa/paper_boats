@@ -1,4 +1,4 @@
-// The surface lives in screen space at the same pixel scale as the boat layer.
+// The framebuffer samples the same world coordinates as the boats and ripples.
 // Anisotropic domains flatten waves towards the fixed camera without a horizon.
 const vertexSource = `
 attribute vec2 a_position;
@@ -8,6 +8,8 @@ void main() { gl_Position = vec4(a_position, 0.0, 1.0); }
 const fragmentSource = `
 precision highp float;
 uniform vec2 u_size;
+uniform vec2 u_origin;
+uniform vec2 u_span;
 uniform float u_time;
 uniform float u_evening;
 uniform float u_rain;
@@ -23,47 +25,39 @@ float noise(vec2 p) {
              mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), s.x), s.y);
 }
 void main() {
-  vec2 pixel = vec2(floor(gl_FragCoord.x), floor(u_size.y-gl_FragCoord.y));
-  vec2 uv = pixel/u_size;
-  vec2 p = pixel / 98.0;
+  vec2 uv = vec2(gl_FragCoord.x, u_size.y-gl_FragCoord.y) / u_size;
+  vec2 world = u_origin + uv * u_span;
+  vec2 stepSize = vec2(3.0, 2.0);
+  vec2 cells = floor(world/stepSize);
+  vec2 p = world / 194.0;
+  vec2 stair = cells * stepSize / 194.0;
   float t = u_time;
-  vec2 cells = floor(pixel / vec2(3.0,2.0));
-  vec2 stair = cells * vec2(3.0,2.0) / 98.0;
-  float grain = hash(pixel) - .5;
-  float chips = hash(cells) - .5;
-  vec2 drift = vec2(t*.016,-t*.011);
-  float large = noise(p * vec2(.46,.58)+drift);
-  float medium = noise(p * vec2(1.52,2.55)-drift*1.2);
-  float cross = noise(stair * vec2(3.52,5.25)+drift*1.8);
-  float fleck = noise(stair * vec2(12.1,24.3)+vec2(t*.10,-t*.064));
-  float stipple = noise(stair * vec2(38.,56.)+vec2(-t*.12,t*.16));
-
-  float curl = noise(p*vec2(1.65,2.86)+vec2(9.6,-6.1)-drift);
-  float phase = stair.y*18.8 + stair.x*2.56 + 7.6*curl + (cross-.5)*3.2 + t*.23;
-  float phaseB = stair.y*27.1 - stair.x*5.64 + 7.7*noise(p*vec2(2.2,3.62)+drift) - t*.24;
-  float a = sin(phase);
-  float b = sin(phaseB);
-  float crest = smoothstep(.77+.12*fleck,.997,a) * smoothstep(.43,.73,fleck*.45+cross*.32+stipple*.23);
-  float crestB = smoothstep(.87,.999,b) * smoothstep(.56,.78,cross*.40+fleck*.60);
-  float trough = a < -.46 ? .023 : 0.;
-  float fin = smoothstep(.48,.91,a) * smoothstep(.24,.67,cross) * .049;
-
-  float level = clamp(.43 + .46*(large-.5) + .38*(medium-.5) + .19*(cross-.5)
-    + fin - trough + b*.017 + (fleck-.5)*.093 + chips*.034 + grain*.029,0.,1.);
-  level = floor(level*42.0+.5)/42.0;
-  vec3 deep = vec3(.098,.250,.335);
-  vec3 blue = vec3(.313,.549,.638);
+  vec2 drift = vec2(t*.013,-t*.009);
+  float broad = noise(p*vec2(.43,.62)+drift);
+  float banks = noise(p*vec2(1.21,2.13)-drift*1.2);
+  float texture = noise(stair*vec2(3.7,6.05)+drift*2.5);
+  float fleck = noise(stair*vec2(17.4,31.1)+vec2(t*.088,-t*.048));
+  float chips = noise(stair*vec2(35.0,59.0));
+  float warp = noise(p*vec2(1.32,2.15)+vec2(3.2,-6.1)-drift);
+  float wakeWarp = noise(p*vec2(2.8,3.9)-drift*.6);
+  float a = sin(stair.y*16.5 + stair.x*2.8 + 9.4*warp + (texture-.5)*2.25 + t*.22);
+  float b = sin(stair.y*34.8 - stair.x*5.1 + 10.6*wakeWarp - t*.35);
+  float seams = smoothstep(.67,.98,a) * smoothstep(.36,.73,banks*.48+texture*.36+fleck*.16);
+  float crest = smoothstep(.885,.997,a) * smoothstep(.57,.80,fleck*.56+texture*.31+chips*.13);
+  float smaller = smoothstep(.93,.997,b) * smoothstep(.60,.81,banks*.25+fleck*.59+chips*.16);
+  float level = clamp(.57 + .53*(broad-.5) + .37*(banks-.5) + .14*(texture-.5)
+    + seams*.086 + b*.014 + (fleck-.5)*.037 + (chips-.5)*.009,0.,1.);
+  // Many small steps keep the quiet stretches coherent at full size.
+  level = floor(level*63.0+.5)/63.0;
+  vec3 deep = vec3(.302,.504,.605);
+  vec3 blue = vec3(.592,.739,.787);
   vec3 surface = mix(deep,blue,level);
-  surface += crest*vec3(.218,.315,.308) + crestB*vec3(.105,.168,.167);
-  float beam = smoothstep(.18,.83,1.0-length((uv-vec2(.76,.19))*vec2(.84,.84)));
-  float gold = noise(stair*vec2(2.9,4.7)+vec2(48.0,-t*.039));
-  float glint = smoothstep(.65,.85,.66*gold+.28*fleck+.06*hash(cells));
-  glint *= smoothstep(.927,.996,a) * (.12+.88*beam);
-  surface = mix(surface,vec3(.974,.892,.722),glint*.85*(1.0-u_evening));
-  surface += beam * vec3(.022,.026,.016);
-  surface *= 1.0 - .108*length((uv-vec2(.5,.46))*vec2(1.2,.93));
-  surface = mix(surface, surface*vec3(.65,.77,.88)+vec3(.015,.012,.010),u_evening*.52);
-  surface = mix(surface, surface*vec3(.83,.92,.98),u_rain*.42);
+  surface = mix(surface,vec3(.785,.855,.85), crest*.62 + smaller*.37);
+  float gold = noise(stair*vec2(3.5,5.6)+vec2(48.0,-t*.031));
+  float glint = smoothstep(.72,.90,.72*gold+.28*fleck) * smoothstep(.976,.998,a);
+  surface = mix(surface,vec3(.89,.885,.79),glint*.55*(1.0-u_evening));
+  surface = mix(surface,surface*vec3(.69,.78,.88)+vec3(.012,.023,.035),u_evening*.70);
+  surface = mix(surface,surface*vec3(.81,.88,.96),u_rain*.47);
   gl_FragColor = vec4(surface, 1.0);
 }
 `;
@@ -111,14 +105,22 @@ function webgl(canvas) {
   gl.enableVertexAttribArray(position);
   gl.vertexAttribPointer(position, 2, gl.FLOAT, false, 0, 0);
   const size = gl.getUniformLocation(program, "u_size");
+  const origin = gl.getUniformLocation(program, "u_origin");
+  const span = gl.getUniformLocation(program, "u_span");
   const time = gl.getUniformLocation(program, "u_time");
   const evening = gl.getUniformLocation(program, "u_evening");
   const rain = gl.getUniformLocation(program, "u_rain");
   return {
     name: "webgl",
-    draw(seconds, dusk, rainfall) {
+    draw(seconds, dusk, rainfall, camera) {
       gl.viewport(0, 0, canvas.width, canvas.height);
       gl.uniform2f(size, canvas.width, canvas.height);
+      gl.uniform2f(origin, camera.x, camera.y);
+      gl.uniform2f(
+        span,
+        camera.width / camera.scale,
+        camera.height / camera.scale,
+      );
       gl.uniform1f(time, seconds);
       gl.uniform1f(evening, dusk);
       gl.uniform1f(rain, rainfall);
@@ -127,57 +129,129 @@ function webgl(canvas) {
   };
 }
 
+// A lower-rate world-space field for software and context-loss recovery.
 function fallback(canvas) {
-  const context = canvas.getContext("2d", { alpha: false });
+  const ctx = canvas.getContext("2d", { alpha: false });
+  let signature;
   let last = -10;
-  let width = 0;
-  let height = 0;
+  let image;
   return {
-    name: "canvas",
-    draw(time, evening) {
-      if (
-        time - last < 0.083 &&
-        width === canvas.width &&
-        height === canvas.height
-      )
-        return;
-      last = time;
-      width = canvas.width;
-      height = canvas.height;
-      context.fillStyle = evening > 0.5 ? "#294d60" : "#326278";
-      context.fillRect(0, 0, width, height);
-      for (let y = 0; y < height; y += 3) {
-        for (let x = 0; x < width; x += 5) {
+    draw(t, dusk, rain, camera) {
+      const { width, height } = canvas;
+      const key = [
+        width,
+        height,
+        camera.x,
+        camera.y,
+        camera.scale,
+        dusk > 0.5,
+        rain,
+      ].join("/");
+      if (key === signature && t - last < 0.1) return;
+      signature = key;
+      last = t;
+      if (image?.width !== width || image.height !== height)
+        image = ctx.createImageData(width, height);
+      const binsX = camera.width / (width * camera.scale);
+      const binsY = camera.height / (height * camera.scale);
+      const light = dusk * 0.63 + rain * 0.19;
+      for (let y = 0; y < height; y += 2) {
+        const wy = Math.floor((camera.y + y * binsY) / 3) * 3;
+        for (let x = 0; x < width; x += 3) {
+          const wx = Math.floor((camera.x + x * binsX) / 4) * 4;
+          const broad =
+            Math.sin(wx * 0.005 + wy * 0.009 + t * 0.04) *
+            Math.cos(wy * 0.014 - wx * 0.002);
+          const mid =
+            Math.sin(wx * 0.018 - wy * 0.027 - t * 0.05) *
+            Math.cos(wx * 0.01 + wy * 0.018);
+          const grain =
+            ((Math.imul(wx, 19937) ^ Math.imul(wy, 48611)) & 63) / 63;
           const warp =
-            4 * Math.sin(x * 0.016 + y * 0.012 - 0.15 * time) +
-            2 * Math.cos(x * 0.041 - y * 0.034);
-          const wave = Math.sin(x * 0.043 + y * 0.2 + warp + time * 0.36);
-          const patch =
-            Math.sin(x * 0.014 - y * 0.033 + time * 0.1) *
-            Math.cos(y * 0.04 + x * 0.009);
-          const grit =
-            ((Math.imul(x + 8, 19937) ^ Math.imul(y + 8, 48611)) & 255) / 255 -
-            0.5;
-          const light = 0.15 + 0.1 * patch + grit * 0.12;
-          context.fillStyle =
-            wave > 0.91 && patch + grit > 0.02
-              ? `rgba(144,185,187,${light + 0.19})`
-              : `rgba(${wave > 0 ? "99,151,166" : "17,45,60"},${light})`;
-          context.fillRect(x, y, 5, 3);
+            4 * Math.sin(wx * 0.012 + wy * 0.013) +
+            2 * Math.cos(wx * 0.023 - wy * 0.021 + t * 0.05);
+          const phase = Math.sin(wx * 0.019 + wy * 0.109 + warp + t * 0.24);
+          const flecks =
+            Math.sin(wx * 0.108 + wy * 0.086) *
+            Math.cos(wy * 0.132 - wx * 0.045);
+          const crest =
+            phase > 0.925 && flecks + mid * 0.42 + grain * 0.14 > 0.47 ? 14 : 0;
+          const level = Math.round(
+            broad * 11 + mid * 8 + grain * 2 + (phase > 0.54 ? 3 : 0),
+          );
+          for (let py = y; py < Math.min(height, y + 2); py++) {
+            for (let px = x; px < Math.min(width, x + 3); px++) {
+              const i = (py * width + px) * 4;
+              image.data[i] = 114 + level + crest - 32 * light;
+              image.data[i + 1] = 158 + level + crest - 35 * light;
+              image.data[i + 2] = 177 + level + crest * 0.78 - 22 * light;
+              image.data[i + 3] = 255;
+            }
+          }
         }
       }
+      ctx.putImageData(image, 0, 0);
     },
   };
 }
 
 export function createWater(canvas) {
-  try {
-    const gpu = webgl(canvas);
-    if (gpu) return gpu;
-  } catch {
-    const replacement = canvas.cloneNode();
-    canvas.replaceWith(replacement);
-    canvas = replacement;
+  let renderer;
+  let mirror;
+  let software;
+  let width = canvas.width;
+  let height = canvas.height;
+  function useSoftware() {
+    if (!mirror) {
+      mirror = document.createElement("canvas");
+      mirror.className = "water-fallback";
+      mirror.setAttribute("aria-hidden", "true");
+      canvas.after(mirror);
+      software = fallback(mirror);
+    }
+    mirror.width = width;
+    mirror.height = height;
+    mirror.hidden = false;
+    canvas.hidden = true;
+    canvas.dataset.renderer = "canvas";
+    renderer = software;
   }
-  return fallback(canvas);
+  function initialize() {
+    try {
+      renderer = webgl(canvas);
+    } catch {
+      renderer = null;
+    }
+    if (!renderer) return useSoftware();
+    canvas.hidden = false;
+    canvas.dataset.renderer = "webgl";
+    if (mirror) mirror.hidden = true;
+  }
+  function lost(event) {
+    event.preventDefault();
+    useSoftware();
+  }
+  canvas.addEventListener("webglcontextlost", lost);
+  canvas.addEventListener("webglcontextrestored", initialize);
+  initialize();
+  return {
+    resize(w, h) {
+      width = w;
+      height = h;
+      canvas.width = w;
+      canvas.height = h;
+      if (mirror) {
+        mirror.width = w;
+        mirror.height = h;
+      }
+    },
+    draw(...args) {
+      renderer.draw(...args);
+    },
+    dispose() {
+      canvas.removeEventListener("webglcontextlost", lost);
+      canvas.removeEventListener("webglcontextrestored", initialize);
+      mirror?.remove();
+    },
+  };
 }

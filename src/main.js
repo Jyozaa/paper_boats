@@ -3,8 +3,9 @@ import { Soundscape } from "./audio.js";
 import { isSample, readLetter, remote, sampleBoats, storage } from "./data.ts";
 import { fillIcons, icon } from "./icons.js";
 import { MESSAGE_LIMIT, NOTE_LIMIT } from "./limits.js";
-import { backdrop, materials } from "./render/paper.js";
-import { landingSize, Ocean } from "./render/ocean.js";
+import { backdrop, PLAIN_PAPER, SHEET_RATIO } from "./render/paper.js";
+import { Ocean } from "./render/ocean.js";
+import { connectOceanInput, MAX_ZOOM, MIN_ZOOM } from "./render/camera.js";
 
 const $ = (selector, root = document) => root.querySelector(selector);
 const experience = $("#experience");
@@ -26,6 +27,7 @@ let letterOrigin;
 let annotations = false;
 let accepting;
 let pendingDraft;
+let pickupRequest;
 let refreshing;
 let statusTimer;
 let environment = storage("settings").get("environment", "cycle");
@@ -34,12 +36,32 @@ const discovered = new Set();
 const unavailable = new Set();
 let pool = [];
 let busyAction = false;
+let sheetBounds;
+let swayAngle = 0;
+let swayClock = 0;
+let activePointer = false;
+let foldingFromRest = false;
+dialog.style.setProperty("--sheet-ratio", SHEET_RATIO);
+const zoomIn = $("#zoom-in"),
+  zoomOut = $("#zoom-out"),
+  zoomReset = $("#zoom-reset");
 
 fillIcons(experience);
 
 const audio = new Soundscape(syncSound);
 const ocean = new Ocean($("#scene"), $("#boats"), {
   open: openBoat,
+  sheet: getSheetPose,
+  layout() {
+    sheetBounds = undefined;
+  },
+  sway: swayLetter,
+  zoom: showZoom,
+  motion(restricted) {
+    if (restricted) setSway(0);
+    skipButton.hidden =
+      restricted || !["folding", "opening", "returning"].includes(stage);
+  },
   choose(candidates) {
     const fresh = candidates.filter((boat) => !discovered.has(boat.id));
     const choices = fresh.length > 0 ? fresh : candidates;
@@ -52,6 +74,7 @@ const ocean = new Ocean($("#scene"), $("#boats"), {
 });
 ocean.environment(environment);
 syncSound();
+showZoom(1);
 
 function syncSound() {
   const button = $("#sound");
@@ -141,6 +164,7 @@ function setStage(next) {
   stage = next;
   const busy = ![
     "ocean",
+    "fetching",
     "compose",
     "reading",
     "about",
@@ -160,26 +184,163 @@ function setStage(next) {
 
 function closeSheet() {
   if (dialog.open) dialog.close();
+  activePointer = false;
+  foldingFromRest = false;
+  setSway(0);
 }
 
-function shell(title, content, paper = "ivory", aged = false) {
+function prepareLetter() {
+  dialog.dataset.surface = "letter";
+  sheetBounds = undefined;
+  swayClock = 0;
+  setSway(0);
+}
+
+function getSheetPose() {
+  if (!sheetBounds) {
+    const rect = dialog.getBoundingClientRect();
+    const styles = getComputedStyle(dialog);
+    sheetBounds = {
+      x: rect.x + rect.width / 2,
+      y: rect.y + rect.height / 2,
+      width: parseFloat(styles.width),
+      height: parseFloat(styles.height),
+      angle: 0,
+    };
+  }
+  return sheetBounds;
+}
+
+function setSway(angle) {
+  swayAngle = angle;
+  dialog.style.rotate = angle ? `${angle}rad` : "";
+}
+
+function swayLetter(dt, restricted) {
+  if (
+    stage !== "reading" ||
+    restricted ||
+    !dialog.open ||
+    activePointer ||
+    foldingFromRest
+  )
+    return;
+  const focused = document.activeElement;
+  const selection = document.getSelection();
+  if (
+    (dialog.contains(focused) && focused.id !== "dialog-title") ||
+    (dialog.querySelector("button:hover") &&
+      matchMedia("(pointer:fine)").matches) ||
+    (selection &&
+      !selection.isCollapsed &&
+      dialog.contains(selection.anchorNode))
+  )
+    return;
+  swayClock += dt;
+  setSway(
+    Math.sin((swayClock * Math.PI * 2) / 7.8) *
+      0.0082 *
+      Math.min(1, swayClock / 0.7),
+  );
+}
+
+// The actual typeset ink can recede without drawing a separately wrapped copy.
+async function foldFromSheet() {
+  const angle = swayAngle;
+  foldingFromRest = true;
+  dialog.querySelector(".letter-sheet").inert = true;
+  if (!ocean.reduced.matches) {
+    const contents = dialog.querySelectorAll(
+      ".sheet-top, .letter-content, .notice, .sheet-actions, form",
+    );
+    const visible = Array.from(contents).filter(
+      (node) => !node.parentElement.closest("form"),
+    );
+    await Promise.all(
+      visible.map(
+        (node) =>
+          node.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: 105,
+            easing: "ease-out",
+            fill: "forwards",
+          }).finished,
+      ),
+    );
+  }
+  closeSheet();
+  return angle;
+}
+
+function updateVisibleSheetArea() {
+  const viewport = window.visualViewport;
+  const compact =
+    viewport &&
+    Math.abs(viewport.scale - 1) < 0.01 &&
+    viewport.height < innerHeight - 6;
+  if (compact) {
+    dialog.style.setProperty("--letter-visible-height", viewport.height + "px");
+    dialog.style.setProperty(
+      "--letter-centre",
+      viewport.offsetTop + viewport.height / 2 + "px",
+    );
+  } else {
+    dialog.style.removeProperty("--letter-visible-height");
+    dialog.style.removeProperty("--letter-centre");
+  }
+  sheetBounds = undefined;
+}
+window.visualViewport?.addEventListener("resize", updateVisibleSheetArea);
+window.visualViewport?.addEventListener("scroll", updateVisibleSheetArea);
+function shell(title, content, letter = false) {
   const wasOpen = dialog.open;
-  if (!wasOpen) lastFocus = document.activeElement;
+  if (
+    !wasOpen &&
+    ["compose", "about", "collection"].includes(stage) &&
+    !experience.classList.contains("busy")
+  ) {
+    const current = document.activeElement;
+    if (
+      current &&
+      current !== document.body &&
+      !$("#animation-ui").contains(current)
+    )
+      lastFocus = current;
+  }
+  if (letter) prepareLetter();
+  else {
+    dialog.dataset.surface = "utility";
+    setSway(0);
+  }
   dialog.innerHTML = `
-    <section class="sheet" data-paper="${paper}">
-      <canvas class="paper-grain" aria-hidden="true"></canvas>
-      <header class="sheet-top">
-        <h2 id="dialog-title" tabindex="-1"></h2>
-        <button type="button" class="sheet-close" aria-label="Close paper" data-icon="close"></button>
+    <section class="sheet ${letter ? "letter-sheet" : "utility-sheet"}"${letter ? ` data-paper="${PLAIN_PAPER}"` : ""}>
+      ${letter ? '<canvas class="paper-grain" aria-hidden="true"></canvas>' : ""}
+      <header class="sheet-top ${stage === "reading" ? "reader-header" : ""}">
+        <h2 id="dialog-title" tabindex="-1"${stage === "reading" ? ' class="sr-only"' : ""}></h2>
+        <button type="button" class="sheet-close" aria-label="${letter ? "Close paper" : "Close panel"}" data-icon="close"></button>
       </header>
       ${content}
     </section>`;
   $("#dialog-title", dialog).textContent = title;
-  backdrop($(".paper-grain", dialog), paper, aged);
+  if (letter) backdrop($(".paper-grain", dialog));
   fillIcons(dialog);
   $(".sheet-close", dialog).onclick = closeCurrent;
   if (!wasOpen) dialog.showModal();
   $("#dialog-title", dialog).focus({ preventScroll: true });
+}
+
+function showZoom(scale) {
+  zoomReset.textContent = Math.round(scale * 100) + "%";
+  zoomIn.setAttribute("aria-disabled", String(scale >= MAX_ZOOM));
+  zoomOut.setAttribute("aria-disabled", String(scale <= MIN_ZOOM));
+}
+
+function changeZoom(change) {
+  if (stage !== "ocean") return;
+  ocean.zoom(
+    change === 0
+      ? undefined
+      : Math.round((ocean.camera.scale + change) * 100) / 100,
+  );
 }
 
 function restoreFocus() {
@@ -187,6 +348,7 @@ function restoreFocus() {
     lastFocus instanceof HTMLElement &&
     lastFocus.isConnected &&
     !lastFocus.hidden &&
+    lastFocus.tabIndex >= 0 &&
     lastFocus !== document.body
   ) {
     lastFocus.focus({ preventScroll: true });
@@ -194,7 +356,7 @@ function restoreFocus() {
 }
 
 function closeCurrent() {
-  if (busyAction) return;
+  if (busyAction || foldingFromRest) return;
   if (stage === "reading" && letterOrigin === "water") return returnBoat();
   if (stage === "report" || stage === "note")
     return reading(activeLetter, letterOrigin);
@@ -218,17 +380,33 @@ $("#sound").addEventListener(
 $("#collection").addEventListener("click", () => void keptLetters());
 $("#about").addEventListener("click", showAbout);
 $("#mode").addEventListener("click", showAbout);
-$("#scene").addEventListener("pointerdown", (event) => {
-  if (stage !== "ocean" || event.button !== 0) return;
-  ocean.ripple(event.clientX, event.clientY);
-  audio.play("ripple");
+connectOceanInput(experience, ocean, {
+  enabled: () => stage === "ocean",
+  ripple(x, y) {
+    const world = ocean.camera.unproject(x, y);
+    ocean.ripple(world.x, world.y);
+    audio.play("ripple");
+  },
+});
+zoomIn.onclick = () => changeZoom(0.2);
+zoomOut.onclick = () => changeZoom(-0.2);
+zoomReset.onclick = () => changeZoom(0);
+dialog.addEventListener("pointerdown", () => {
+  activePointer = true;
+});
+window.addEventListener("pointerup", () => {
+  activePointer = false;
+});
+window.addEventListener("pointercancel", () => {
+  activePointer = false;
 });
 experience.addEventListener("pointerdown", () => void audio.unlock(), {
   passive: true,
 });
 document.addEventListener("keydown", (event) => {
   if (!dialog.open) void audio.unlock();
-  if (event.key === "Escape" && stage === "ready") void showCompose(true);
+  if (event.key === "Escape" && stage === "fetching") cancelPickup(true);
+  else if (event.key === "Escape" && stage === "ready") void showCompose(true);
   else if (event.key === "Escape" && experience.classList.contains("quiet"))
     toggleQuiet(false);
 });
@@ -237,6 +415,7 @@ releaseButton.addEventListener("click", () => void setAfloat());
 unfoldButton.addEventListener("click", () => void showCompose(true));
 
 function toggleQuiet(force) {
+  cancelPickup();
   const turnedOn = force ?? !experience.classList.contains("quiet");
   experience.classList.toggle("quiet", turnedOn);
   const button = $("#quiet");
@@ -253,6 +432,7 @@ function toggleQuiet(force) {
 }
 
 async function showCompose(fromBoat = false) {
+  cancelPickup();
   if (!demo && accepting === false && !fromBoat) {
     status("New letters are paused for now.", true);
     return;
@@ -263,64 +443,38 @@ async function showCompose(fromBoat = false) {
       typeof stored.body === "string"
         ? stored.body.slice(0, MESSAGE_LIMIT)
         : "",
-    paper: Object.hasOwn(materials, stored.paper) ? stored.paper : "ivory",
-    nonce: stored.nonce,
+    paper: PLAIN_PAPER,
+    nonce: stored.paper === PLAIN_PAPER ? stored.nonce : undefined,
   };
   if (fromBoat && pendingDraft) {
     setStage("opening");
     foldStatus.textContent = "Opening your letter";
     if (!skipButton.hidden) skipButton.focus();
-    await ocean.animate("unfold", pendingDraft);
-    ocean.clearForeground();
+    prepareLetter();
+    await ocean.animate("unfold");
   } else audio.play("paper");
   setStage("compose");
   shell(
     "A letter to the ocean",
     `
     <form id="compose-form">
-      <p class="sheet-note">Leave a thought for whoever finds it.</p>
       <label class="sr-only" for="letter-text">Your letter</label>
       <textarea id="letter-text" class="letter-input" maxlength="${MESSAGE_LIMIT}" placeholder="Dear stranger," spellcheck="true" aria-describedby="letter-count"></textarea>
-      <div class="paper-row">
-        <fieldset><legend>Paper <span id="paper-name"></span></legend><div class="paper-options" id="paper-options"></div></fieldset>
-        <span class="count" id="letter-count"></span>
-      </div>
+      <span class="count" id="letter-count"></span>
       <p class="notice" id="compose-error" role="alert"></p>
       <div class="sheet-actions">
         <button class="text-button" type="button" id="close-draft">Close and keep draft</button>
         <button class="paper-action" type="submit">Fold letter <span data-icon="arrow"></span></button>
       </div>
     </form>`,
-    draft.paper,
+    true,
   );
+  ocean.clearForeground();
   const field = $("#letter-text", dialog);
   const count = $("#letter-count", dialog);
   const error = $("#compose-error", dialog);
   field.value = draft.body;
   count.textContent = `${draft.body.length} / ${MESSAGE_LIMIT}`;
-  $("#paper-name", dialog).textContent = " · " + materials[draft.paper].label;
-  const panel = $("#paper-options", dialog);
-  for (const [key, material] of Object.entries(materials)) {
-    const label = document.createElement("label");
-    label.className = "swatch";
-    label.title = material.label;
-    label.innerHTML = `<input type="radio" name="paper" /><canvas class="sample" aria-hidden="true"></canvas><span class="selected-mark">${icon("check")}</span>`;
-    const input = $("input", label);
-    input.value = key;
-    input.checked = draft.paper === key;
-    input.setAttribute("aria-label", material.label);
-    input.addEventListener("change", () => {
-      draft.paper = key;
-      draft.nonce = undefined;
-      const sheet = $(".sheet", dialog);
-      sheet.dataset.paper = key;
-      backdrop($(".paper-grain", dialog), key);
-      $("#paper-name", dialog).textContent = " · " + material.label;
-      local.set("draft", draft);
-    });
-    backdrop($("canvas", label), key);
-    panel.append(label);
-  }
   field.addEventListener("input", () => {
     draft.body = field.value;
     draft.nonce = undefined;
@@ -331,6 +485,7 @@ async function showCompose(fromBoat = false) {
   $("#close-draft", dialog).onclick = closeCurrent;
   $("#compose-form", dialog).onsubmit = async (event) => {
     event.preventDefault();
+    if (foldingFromRest) return;
     if (!draft.body.trim()) {
       error.textContent = "Write something on the paper first.";
       field.focus();
@@ -339,10 +494,10 @@ async function showCompose(fromBoat = false) {
     draft.nonce ||= crypto.randomUUID();
     local.set("draft", draft);
     pendingDraft = { ...draft, body: draft.body.trim(), created: Date.now() };
-    closeSheet();
+    const startAngle = await foldFromSheet();
     setStage("folding");
     if (!skipButton.hidden) skipButton.focus();
-    await ocean.animate("fold", pendingDraft);
+    await ocean.animate("fold", { startAngle });
     setStage("ready");
     foldStatus.textContent = "Your boat is ready.";
     releaseButton.focus();
@@ -397,69 +552,99 @@ async function setAfloat() {
 }
 
 async function land(letter, personal = false) {
-  const size = personal
-    ? landingSize(ocean.width, ocean.height)
-    : sourceBoat?.size || landingSize(ocean.width, ocean.height);
-  const center = ocean.center();
-  const spacing = [
-    [0, 0.12],
-    [0.17, 0.11],
-    [-0.16, 0.13],
-    [0.22, -0.13],
-    [-0.22, -0.13],
-    [0, 0.23],
-    [0, -0.24],
-  ].map(([dx, dy]) => ({
-    x: center.x + dx * ocean.width,
-    y: center.y + dy * ocean.height,
-  }));
-  const clearance = ({ x, y }) =>
-    ocean.boats.reduce(
-      (nearest, boat) =>
-        Math.min(
+  const factor = personal ? 1.06 : (sourceBoat?.factor ?? 1);
+  const heading = sourceBoat?.rendered?.angle ?? -0.038;
+  let atWidth, atHeight, point;
+  function landing() {
+    if (atWidth === ocean.width && atHeight === ocean.height) return point;
+    atWidth = ocean.width;
+    atHeight = ocean.height;
+    const size = ocean.boatSize(factor) * ocean.camera.scale;
+    const spacing = [
+      [0.5, 0.61],
+      [0.67, 0.6],
+      [0.34, 0.62],
+      [0.72, 0.33],
+      [0.28, 0.33],
+      [0.5, 0.72],
+      [0.5, 0.26],
+    ];
+    const clearance = ({ x, y }) =>
+      ocean.boats.reduce((nearest, boat) => {
+        const pos = ocean.camera.project(boat.x, boat.y);
+        return Math.min(
           nearest,
-          Math.hypot(x - boat.x, (y - boat.y) * 1.9) -
-            (size + boat.size) * 0.47,
-        ),
-      Infinity,
-    );
-  const point =
-    spacing.find((spot) => clearance(spot) > 0) ||
-    spacing.sort((a, b) => clearance(b) - clearance(a))[0];
-  const spot = await ocean.animate("place", letter, {
-    ...point,
-    size,
-    boat: personal ? undefined : sourceBoat,
-  });
-  ocean.add(letter, spot.x, spot.y, size / ocean.boatSize(1), {
+          Math.hypot(x - pos.x, (y - pos.y) * 1.85) -
+            (size + boat.size * ocean.camera.scale) * 0.53,
+        );
+      }, Infinity);
+    const positions = spacing.map(([x, y]) => ({
+      x: x * atWidth,
+      y: y * atHeight,
+    }));
+    point =
+      positions.find((p) => clearance(p) > 0) ||
+      positions.sort((a, b) => clearance(b) - clearance(a))[0];
+    return point;
+  }
+  const spot = await ocean.animate("place", { landing, factor, heading });
+  ocean.add(letter, spot.x, spot.y, factor, {
     personal,
     heading: spot.heading,
-    kick: 0.77,
+    landedPose: spot.rendered,
+    kick: 0.59,
   });
-  ocean.ripple(spot.x, spot.y + size * 0.12, 1.34);
+  ocean.ripple(spot.x, spot.y, 1.13, false);
+  ocean.clearForeground();
+  ocean.paint();
   audio.play("place");
+}
+
+function cancelPickup(refocus = false) {
+  if (stage !== "fetching" || !pickupRequest) return;
+  clearTimeout(pickupRequest.waiting);
+  pickupRequest.controller.abort();
+  pickupRequest = null;
+  ocean.reserved = null;
+  sourceBoat = null;
+  if (statusText.textContent === "Opening the letter…") status("");
+  setStage("ocean");
+  if (refocus) restoreFocus();
 }
 
 async function openBoat(boat) {
   if (stage !== "ocean") return;
   lastFocus = boat.button;
   sourceBoat = boat;
-  setStage("lifting");
-  foldStatus.textContent = "Lifting the boat";
+  ocean.reserved = boat;
+  setStage("fetching");
+  const controller = new AbortController();
+  const waiting = setTimeout(() => {
+    status("Opening the letter…");
+    announce("Opening the letter.");
+  }, 350);
+  pickupRequest = { controller, waiting };
   try {
-    const letter = await readLetter(boat.id, demo);
+    const letter = await readLetter(boat.id, demo, controller.signal);
+    if (controller.signal.aborted) return;
+    clearTimeout(waiting);
+    if (statusText.textContent === "Opening the letter…") status("");
     discovered.add(letter.id);
     while (discovered.size > 36)
       discovered.delete(discovered.values().next().value);
+    prepareLetter();
+    setStage("lifting");
+    foldStatus.textContent = "Lifting the boat";
     audio.play("pickup");
-    await ocean.animate("pickup", letter, { boat });
+    await ocean.animate("pickup", { boat });
     setStage("opening");
     foldStatus.textContent = "Unfolding the letter";
     if (!skipButton.hidden) skipButton.focus();
-    await ocean.animate("unfold", letter);
-    ocean.clearForeground();
+    await ocean.animate("unfold");
     reading(letter, "water");
+    ocean.clearForeground();
   } catch (error) {
+    if (controller.signal.aborted) return;
     setStage("ocean");
     if (error.status === 404) {
       unavailable.add(boat.id);
@@ -467,8 +652,15 @@ async function openBoat(boat) {
       pool = pool.filter((entry) => entry.id !== boat.id);
       ocean.setPool(pool);
     }
+    sourceBoat = null;
     status(error.message, true);
     restoreFocus();
+  } finally {
+    if (pickupRequest?.controller === controller) {
+      ocean.reserved = null;
+      pickupRequest = null;
+    }
+    clearTimeout(waiting);
   }
 }
 
@@ -488,9 +680,11 @@ function reading(letter, origin) {
   shell(
     letter.sample ? "Sample letter" : "A letter from the ocean",
     `
-    <p class="sheet-note" id="letter-age"></p>
-    <article class="letter-body" id="letter-body"></article>
-    <section id="letter-notes" class="letter-notes" aria-label="Travelling notes" hidden></section>
+    <div class="letter-content" tabindex="0" aria-label="Letter text">
+      <p class="sheet-note" id="letter-age"></p>
+      <article class="letter-body" id="letter-body"></article>
+      <section id="letter-notes" class="letter-notes" aria-label="Travelling notes" hidden></section>
+    </div>
     <p class="notice" id="reading-status" role="status"></p>
     <div class="sheet-actions">
       <button class="text-button" id="keep" type="button">${saved ? "Remove copy" : "Keep a copy"}</button>
@@ -498,8 +692,7 @@ function reading(letter, origin) {
       ${annotations && !letter.sample ? '<button class="text-button" id="add-note" type="button">Leave a note</button>' : ""}
       <button class="paper-action" id="return" type="button">${origin === "water" ? "Return to water" : "Back to letters"}<span data-icon="arrow"></span></button>
     </div>`,
-    letter.paper,
-    Date.now() - letter.created > 35 * 86400000,
+    true,
   );
   $("#letter-age", dialog).textContent = letter.sample
     ? "From the sample ocean"
@@ -543,12 +736,12 @@ function reading(letter, origin) {
 
 async function returnBoat() {
   const letter = activeLetter;
-  if (!letter || stage !== "reading" || busyAction) return;
-  closeSheet();
+  if (!letter || stage !== "reading" || busyAction || foldingFromRest) return;
+  const startAngle = await foldFromSheet();
   setStage("returning");
   foldStatus.textContent = "Refolding the letter";
   if (!skipButton.hidden) skipButton.focus();
-  await ocean.animate("fold", letter);
+  await ocean.animate("fold", { startAngle });
   setStage("placing");
   foldStatus.textContent = "";
   if (!demo) {
@@ -591,7 +784,6 @@ function reportLetter(letter, origin) {
       <p class="notice" id="report-error" role="status"></p>
       <div class="sheet-actions"><button id="back-letter" class="text-button" type="button">Back to letter</button><button class="paper-action" type="submit">Send report</button></div>
     </form>`,
-    letter.paper,
   );
   $("#back-letter", dialog).onclick = () => reading(letter, origin);
   $("#report-form", dialog).onsubmit = async (event) => {
@@ -629,7 +821,6 @@ function addNote(letter, origin) {
       <p class="notice" id="note-error" role="status"></p>
       <div class="sheet-actions"><button id="back-letter" class="text-button" type="button">Back to letter</button><button class="paper-action" type="submit">Send for review</button></div>
     </form>`,
-    letter.paper,
   );
   $("#back-letter", dialog).onclick = () => reading(letter, origin);
   $("#note-form", dialog).onsubmit = async (event) => {
@@ -656,6 +847,7 @@ function addNote(letter, origin) {
 }
 
 async function keptLetters() {
+  cancelPickup();
   setStage("collection");
   shell(
     "Kept letters",
@@ -768,8 +960,7 @@ async function myReleases() {
       row.className = "list-item";
       row.innerHTML =
         '<div><p></p><small></small></div><button class="text-button" type="button">Withdraw</button>';
-      $("p", row).textContent =
-        boat.body || `${materials[boat.paper].label} letter`;
+      $("p", row).textContent = boat.body || "Paper letter";
       $("small", row).textContent = {
         pending: "Awaiting review",
         approved: "Afloat",
@@ -809,6 +1000,7 @@ async function myReleases() {
 }
 
 function showAbout() {
+  cancelPickup();
   setStage("about");
   shell(
     "About Paper Boats",

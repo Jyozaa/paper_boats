@@ -13,7 +13,8 @@ const shapes = {
   close: '<path d="m6.5 6.5 11 11m0-11-11 11"/>',
   arrow: '<path d="M5 12h14m-5-5 5 5-5 5"/>',
   back: '<path d="M19 12H5m5-5-5 5 5 5"/>',
-  check: '<path d="m5.5 12.5 4 4 9-9"/>',
+  plus: '<path d="M5.5 12h13M12 5.5v13"/>',
+  minus: '<path d="M5.5 12h13"/>',
 };
 
 export function icon(name) {

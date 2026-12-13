@@ -1,17 +1,22 @@
 import { createWater } from "./water.js";
+import { OceanCamera } from "./camera.js";
 import {
-  boatSprite,
-  drawFold,
+  drawHull,
+  drawPaper,
+  foldAngle,
+  foldPoseAt,
+  foldProgress,
   foldSteps,
-  materials,
-  paperInk,
+  FOLD_SECONDS,
+  HULL_CONTACT,
+  hullPoint,
+  PLAIN_PAPER,
+  poseBounds,
+  quantizedHull,
 } from "./paper.js";
-
 const ease = (n) => n * n * (3 - 2 * n);
 const lerp = (a, b, t) => a + (b - a) * t;
 const rand = (low, high) => low + Math.random() * (high - low);
-const day = 86400000;
-const isAged = (letter) => Date.now() - letter.created > 35 * day;
 const desktopPositions = [
   [0.25, 0.3, 1.0],
   [0.74, 0.25, 0.95],
@@ -30,7 +35,7 @@ const portraitPositions = [
 
 function brokenRing(ctx, x, y, rx, ry, phase, alpha, salt) {
   if (alpha < 0.015) return;
-  ctx.fillStyle = `rgba(168,208,207,${alpha})`;
+  ctx.fillStyle = `rgba(214,232,226,${alpha})`;
   const points = Math.max(26, Math.round(rx * 2.5));
   for (let i = 0; i < points; i++) {
     const angle = (i / points) * Math.PI * 2;
@@ -45,55 +50,43 @@ function brokenRing(ctx, x, y, rx, ry, phase, alpha, salt) {
   }
 }
 
-function contact(ctx, boat, time, pixel) {
-  const x = Math.round(boat.x / pixel);
-  const y = Math.round((boat.y + boat.size * 0.137) / pixel);
-  const radius = (boat.size / pixel) * 0.58;
-  const wind = boat.seed * 5.4 + time * 0.82;
-  const tint = materials[boat.paper].rgb;
-  const gap = (boat.lift || 0) / pixel;
-  ctx.save();
-  ctx.globalAlpha = boat.alpha;
-  ctx.fillStyle = `rgba(13,44,56,${0.27 / (1 + gap * 0.075)})`;
-  for (let line = -5; line < 6; line++) {
-    const span = Math.round((Math.sqrt(36 - line * line) / 6) * radius * 0.91);
-    ctx.fillRect(x - span - 2, y + line, span * 2, 1);
-  }
-  for (let line = 1; line < radius * 0.52; line++) {
-    const strength = ((1 - line / (radius * 0.55)) * 0.49) / (1 + gap * 0.08);
-    const offset = Math.sin(line * 0.49 + wind) * (3 + line * 0.13);
-    const span = radius * Math.sqrt(Math.max(0, 1 - line / (radius * 0.54)));
-    for (let fragment = -3; fragment <= 3; fragment++) {
-      const shape =
-        Math.cos(line * 6.8 + fragment * 7.9 + boat.seed * 3) +
-        0.65 * Math.sin(wind + fragment);
-      if (shape < -0.3) continue;
-      const start = Math.round(x + offset + span * fragment * 0.235);
-      ctx.fillStyle = `rgba(${tint.join(",")},${strength * (0.38 + shape * 0.27)})`;
-      ctx.fillRect(
-        start,
-        y + line,
-        Math.max(1, Math.round(span * (0.08 + 0.07 * shape))),
-        line % 5 === 0 ? 2 : 1,
-      );
+function contact(ctx, pose, boat, time, pixel, alpha) {
+  const keel = HULL_CONTACT.map((point) => hullPoint(pose, point));
+  ctx.globalAlpha = alpha;
+  for (let side = 0; side < 2; side++) {
+    const a = keel[side],
+      b = keel[side + 1];
+    const span = Math.ceil(Math.abs(b.x - a.x) / pixel);
+    for (let i = 0; i < span; i++) {
+      const t = i / span;
+      const x = Math.round(lerp(a.x, b.x, t) / pixel);
+      const y = Math.floor(lerp(a.y, b.y, t) / pixel - 0.18);
+      ctx.fillStyle = "rgba(51,89,105,.36)";
+      ctx.fillRect(x, y, 1, 1);
+      if ((i + side * 3) % 6 < 3) {
+        ctx.fillStyle = "rgba(65,107,122,.20)";
+        ctx.fillRect(x, y + 1, 1, 1);
+      }
     }
   }
-  for (let ring = 0; ring < 3; ring++) {
-    const drift = Math.hypot(boat.vx, boat.vy);
-    const stretch = (Math.min(radius * 0.35, drift * 0.7) * ring) / 3;
-    const spread = radius * (0.92 + ring * 0.215) + 2.4 * Math.sin(wind + ring);
-    brokenRing(
-      ctx,
-      x - boat.vx * ring * 0.19,
-      y - boat.vy * ring * 0.15,
-      spread + stretch,
-      spread * (0.19 + 0.012 * ring),
-      wind + ring,
-      (0.33 + 0.12 * (boat.hover ?? 0)) / (1 + ring * 0.52 + gap * 0.18),
-      ring + Math.round(boat.seed),
-    );
+  const velocity = Math.hypot(boat.vx, boat.vy);
+  if (velocity > 0.35) {
+    const k = pose.size / pixel;
+    const dx = boat.vx / velocity,
+      dy = boat.vy / velocity;
+    for (let i = 0; i < 9; i++) {
+      const pulse = 0.8 + Math.sin(time * 1.7 + i * 4 + boat.seed) * 0.19;
+      const distance = (0.33 + i * 0.035) * k;
+      const cross = ((i % 3) - 1) * (0.047 + i * 0.002) * k;
+      const x = Math.round(pose.x / pixel - dx * distance - dy * cross);
+      const y = Math.round(
+        pose.y / pixel - dy * distance * 0.63 + dx * cross + 1,
+      );
+      ctx.fillStyle = `rgba(212,230,225,${(0.2 - i * 0.017) * pulse})`;
+      ctx.fillRect(x, y, 1 + (i % 3 === 0), 1);
+    }
   }
-  ctx.restore();
+  ctx.globalAlpha = 1;
 }
 
 export class Ocean {
@@ -102,7 +95,9 @@ export class Ocean {
     this.targets = targets;
     this.options = options;
     this.water = createWater(document.querySelector("#water"));
-    this.waterCanvas = document.querySelector("#water");
+    this.paperCanvas = document.querySelector("#paper-motion");
+    this.paperContext = this.paperCanvas.getContext("2d");
+    this.camera = new OceanCamera();
     this.context = canvas.getContext("2d");
     this.reduced = matchMedia("(prefers-reduced-motion: reduce)");
     this.visible = !document.hidden;
@@ -124,21 +119,10 @@ export class Ocean {
       cancelAnimationFrame(this.frame);
       if (this.visible) this.frame = requestAnimationFrame(this.tick);
     };
-    this.restoreWater = () => {
-      this.water = createWater(document.querySelector("#water"));
-      this.waterCanvas = document.querySelector("#water");
-      this.resize();
-    };
     this.reducedListener = () => {
-      if (this.transition) this.finish();
+      if (this.reduced.matches && this.transition) this.finish();
+      this.options.motion?.(this.reduced.matches);
     };
-    this.waterCanvas.addEventListener(
-      "webglcontextrestored",
-      this.restoreWater,
-    );
-    this.waterCanvas.addEventListener("webglcontextlost", (event) =>
-      event.preventDefault(),
-    );
     document.addEventListener("visibilitychange", this.changeVisibility);
     this.reduced.addEventListener("change", this.reducedListener);
     this.resize();
@@ -149,27 +133,43 @@ export class Ocean {
     const width = this.canvas.clientWidth;
     const height = this.canvas.clientHeight;
     if (!width || !height) return;
-    const sx = width / (this.width || width);
-    const sy = height / (this.height || height);
-    for (const boat of this.boats) {
-      boat.x *= sx;
-      boat.y *= sy;
-      boat.size = this.boatSize(boat.factor, width, height);
-    }
+    if (width === this.width && height === this.height) return;
     this.width = width;
     this.height = height;
+    this.camera.resize(width, height);
     this.pixel = Math.max(2, Math.ceil(Math.sqrt((width * height) / 600000)));
-    this.canvas.width = this.waterCanvas.width = Math.ceil(width / this.pixel);
-    this.canvas.height = this.waterCanvas.height = Math.ceil(
-      height / this.pixel,
-    );
-    this.context.imageSmoothingEnabled = false;
+    this.resizeBuffers();
+    for (const boat of this.boats) boat.size = this.boatSize(boat.factor);
+    this.options.layout?.();
+    if (this.visible) this.paint();
   }
 
-  boatSize(factor, width = this.width, height = this.height) {
+  resizeBuffers() {
+    const w = Math.ceil(this.width / this.pixel);
+    const h = Math.ceil(this.height / this.pixel);
+    this.canvas.width = w;
+    this.canvas.height = h;
+    this.water.resize(w, h);
+    // Keep letter linework at a stable pitch even if the ocean adapts.
+    this.paperCanvas.width = Math.ceil(this.width / 2);
+    this.paperCanvas.height = Math.ceil(this.height / 2);
+    this.context.imageSmoothingEnabled = false;
+    this.paperContext.imageSmoothingEnabled = false;
+  }
+
+  zoom(scale, x, y, anchor) {
+    if (scale === undefined) this.camera.reset();
+    else if (!this.camera.zoom(scale, x, y, anchor)) return;
+    this.options.zoom?.(this.camera.scale);
+    this.paint();
+  }
+
+  boatSize(factor = 1) {
     return (
-      Math.max(78, Math.min(176, width * (width < height ? 0.245 : 0.119))) *
-      factor
+      Math.max(
+        46,
+        Math.min(106, this.width * (this.width < this.height ? 0.147 : 0.072)),
+      ) * factor
     );
   }
 
@@ -197,10 +197,12 @@ export class Ocean {
     if (!this.boats.length) {
       for (const [index, entry] of pool.slice(0, this.density).entries()) {
         const [x, y, factor] = positions[index];
-        this.add(entry, x * this.width, y * this.height, factor);
+        const world = this.camera.unproject(x * this.width, y * this.height);
+        this.add(entry, world.x, world.y, factor);
       }
       this.nextArrival = this.clock + 8;
     }
+    if (this.visible) this.paint();
   }
 
   add(letter, x, y, factor = 1, options = {}) {
@@ -218,22 +220,23 @@ export class Ocean {
       hover: 0,
       kick: 0,
       lift: 0,
-      age: isAged(letter),
+      paper: PLAIN_PAPER,
       ...options,
     };
     if (!boat.personal) {
       const button = document.createElement("button");
       button.type = "button";
       button.className = "boat-target";
-      button.setAttribute(
-        "aria-label",
-        `Open ${materials[boat.paper].label.toLowerCase()} paper boat`,
-      );
-      button.addEventListener("click", () => this.options.open(boat));
+      button.setAttribute("aria-label", "Open paper boat");
+      button.dataset.boatId = boat.id;
+      button.addEventListener("click", (event) => {
+        const selected = event.detail
+          ? this.nearestTarget(event.clientX, event.clientY)
+          : boat;
+        if (selected) this.options.open(selected);
+      });
       const highlight = () => {
         boat.highlight = true;
-        if (!this.reduced.matches)
-          this.ripple(boat.x, boat.y + boat.size * 0.12, 0.33, false);
       };
       button.addEventListener("pointerenter", (event) => {
         if (event.pointerType === "mouse") highlight();
@@ -255,6 +258,22 @@ export class Ocean {
   remove(boat) {
     boat.button?.remove();
     this.boats = this.boats.filter((item) => item !== boat);
+  }
+
+  nearestTarget(x, y) {
+    let candidate;
+    let nearest = Infinity;
+    for (const boat of this.boats) {
+      if (!boat.hit || boat.button.tabIndex < 0) continue;
+      const { cx, cy, w, h } = boat.hit;
+      if (Math.abs(cx - x) > w / 2 || Math.abs(cy - y) > h / 2) continue;
+      const distance = Math.hypot((x - cx) / w, (y - cy) / h);
+      if (distance < nearest) {
+        nearest = distance;
+        candidate = boat;
+      }
+    }
+    return candidate;
   }
 
   ripple(x, y, strength = 1, disturb = true) {
@@ -285,116 +304,95 @@ export class Ocean {
     this.mode = mode;
   }
 
-  center() {
-    return { x: this.width / 2, y: this.height * 0.47 };
+  sheet() {
+    return this.options.sheet();
   }
 
-  sheetSize() {
-    return Math.min(416, (this.width - 42) * 0.925, this.height * 0.56);
-  }
-
-  // Motion is a sequence of short physical poses. The last pose hands the same paper
-  // material, size and direction to the floating simulation at the contact point.
-  animate(type, letter, { boat, size, x, y } = {}) {
-    const center = this.center();
-    const spec = {
-      fold: [
-        0,
-        7,
-        3.65,
-        this.sheetSize(),
-        Math.min(this.width * 0.52, 290),
-        0,
-        -0.036,
-      ],
-      unfold: [
-        7,
-        0,
-        2.7,
-        Math.min(this.width * 0.52, 290),
-        this.sheetSize(),
-        -0.036,
-        0,
-      ],
-      pickup: [
-        7,
-        7,
-        0.88,
-        boat?.size,
-        Math.min(this.width * 0.52, 290),
-        boat?.angle,
-        -0.036,
-      ],
-      place: [
-        7,
-        7,
-        0.86,
-        Math.min(this.width * 0.52, 290),
-        size,
-        -0.036,
-        boat?.heading ?? -0.042,
-      ],
-    }[type];
-    const [fromFold, toFold, duration, fromSize, toSize, fromAngle, toAngle] =
-      spec;
-    const reverse = type === "place";
-    const from =
-      type === "pickup" ? { x: boat.x, y: boat.y - boat.bob } : center;
-    const to = reverse
-      ? { x: x ?? center.x, y: y ?? center.y + this.height * 0.065 }
-      : center;
-    const time = this.reduced.matches ? 0.01 : duration;
+  // Between crease actions the same closed mesh is anchored through its keel.
+  animate(
+    type,
+    { boat, startAngle = 0, landing, factor = 1, heading = 0 } = {},
+  ) {
+    const timings = {
+      fold: FOLD_SECONDS,
+      unfold: FOLD_SECONDS * 0.87,
+      pickup: 0.86,
+      place: 0.82,
+    };
+    const duration = timings[type];
     if (type === "pickup") {
-      this.ripple(boat.x, boat.y + boat.size * 0.12, 0.8);
+      this.ripple(boat.x, boat.y, 0.78, false);
       this.remove(boat);
     }
     return new Promise((resolve) => {
       this.transition = {
         type,
-        letter,
-        from,
-        to,
-        fromFold,
-        toFold,
-        fromSize,
-        toSize,
-        fromAngle,
-        toAngle,
-        duration: time,
+        boat,
+        landing,
+        startAngle,
+        factor,
+        heading,
+        duration,
+        from: boat?.rendered,
+        view: [this.width, this.height],
         start: this.clock,
         resolve,
         lastStep: -1,
-        ink:
-          ["fold", "unfold"].includes(type) && letter.body
-            ? paperInk(letter.paper, letter.body, isAged(letter))
-            : undefined,
       };
-      if (time < 0.02) this.finish();
+      if (this.reduced.matches) this.finish();
+      else this.paintForeground();
     });
   }
 
+  landingPose(tr) {
+    const { x, y } = tr.landing();
+    return quantizedHull(
+      x,
+      y,
+      this.boatSize(tr.factor) * this.camera.scale,
+      tr.heading,
+      this.pixel,
+    );
+  }
+
+  showPose(phase, bounds) {
+    this.paperCanvas.dataset.pose = phase;
+    if (bounds) this.paperCanvas.dataset.bounds = JSON.stringify(bounds);
+  }
+
   finish() {
-    const transition = this.transition;
-    if (!transition) return;
+    const tr = this.transition;
+    if (!tr) return;
     this.transition = null;
-    this.foreground =
-      transition.toFold === 7 && transition.type !== "place"
-        ? {
-            ...transition.to,
-            size: transition.toSize,
-            angle: transition.toAngle,
-            letter: transition.letter,
-          }
-        : null;
-    transition.resolve({
-      ...transition.to,
-      size: transition.toSize,
-      heading: transition.toAngle,
-    });
+    if (tr.type === "unfold") {
+      this.foreground = "open";
+      this.paintForeground();
+      tr.resolve();
+    } else if (tr.type === "place") {
+      const pose = this.landingPose(tr);
+      this.foreground = pose;
+      this.paintForeground();
+      tr.resolve({
+        ...this.camera.unproject(pose.x, pose.y),
+        heading: pose.angle,
+        rendered: pose,
+      });
+    } else {
+      this.foreground = "folded";
+      this.paintForeground();
+      tr.resolve();
+    }
   }
 
   clearForeground() {
     this.foreground = null;
+    this.lastHeldPose = null;
+    this.paperContext.clearRect(
+      0,
+      0,
+      this.paperCanvas.width,
+      this.paperCanvas.height,
+    );
   }
 
   advance(dt) {
@@ -418,6 +416,7 @@ export class Ocean {
     }
 
     for (const boat of boats) {
+      if (this.reserved === boat) continue;
       const field =
         Math.sin(boat.x * 0.006 + boat.y * 0.009 + this.clock * 0.09) +
         0.48 * Math.cos(boat.y * 0.025 - this.clock * 0.13 + boat.seed);
@@ -434,13 +433,14 @@ export class Ocean {
       boat.hover +=
         ((boat.highlight ? 1 : 0) - boat.hover) * Math.min(1, dt * 4);
       if (boat.departing) boat.alpha = Math.max(0, boat.alpha - dt * 0.32);
-      const margin = boat.size * 1.05;
-      if (
-        boat.alpha === 0 ||
-        boat.x > this.width + margin ||
-        boat.y < -margin ||
-        boat.y > this.height + margin
-      )
+      const margin = boat.size * 1.05 + this.width * 0.44;
+      // Retain vessels outside the current camera until they leave the
+      // shared drift area. Camera commands alone never reroll the pool.
+      this.driftEdge = Math.max(
+        this.driftEdge ?? this.width,
+        this.camera.x + this.width / this.camera.scale,
+      );
+      if (boat.alpha === 0 || boat.x > this.driftEdge + margin)
         this.remove(boat);
     }
     if (
@@ -448,15 +448,16 @@ export class Ocean {
       this.boats.filter((boat) => !boat.personal).length < this.density
     ) {
       const present = new Set(this.boats.map((boat) => boat.id));
-      const candidates = this.pool.filter((letter) => !present.has(letter.id));
+      const candidates = this.pool.filter(
+        (letter) => !present.has(letter.id) && this.reserved?.id !== letter.id,
+      );
       if (candidates.length) {
         const item = this.options.choose(candidates);
-        this.add(
-          item,
-          -this.boatSize(1) * 0.7,
+        const point = this.camera.unproject(
+          -this.boatSize() * 0.7,
           this.height * rand(0.22, 0.8),
-          rand(0.82, 1.05),
         );
+        this.add(item, point.x, point.y, rand(0.82, 1.05));
       }
       this.nextArrival = this.clock + rand(3, 7);
     }
@@ -465,57 +466,74 @@ export class Ocean {
   paintBoats(time) {
     const p = this.pixel;
     const ctx = this.context;
-    const held = this.transition || this.foreground;
-    const center = this.center();
     for (const boat of this.boats) {
-      const phase = time * 1.09 + boat.seed;
-      boat.bob = this.reduced.matches
+      const phase = time * 1.04 + boat.seed;
+      const roll = this.reduced.matches
         ? 0
-        : 1.75 * Math.sin(phase) +
-          Math.cos(phase * 0.57) * 0.82 +
-          boat.hover * 2;
-      boat.angle =
-        boat.heading +
-        (this.reduced.matches
-          ? 0
-          : Math.sin(phase * 0.85) *
-            (0.033 + boat.hover * 0.012 + boat.kick * 0.12));
-      // The hand-held paper is in front of the water. Sink nearby silhouettes
-      // into the background briefly so their hulls never read as extra folds.
-      const distance = Math.hypot(
-        boat.x - center.x,
-        (boat.y - center.y) * 1.32,
-      );
-      const target = held ? 0.72 * Math.max(0, 1 - distance / 260) ** 0.68 : 0;
-      boat.foregroundShade = lerp(boat.foregroundShade || 0, target, 0.15);
-      const alpha = boat.alpha;
-      boat.alpha *= 1 - boat.foregroundShade;
-      contact(ctx, boat, time, p);
-      const sprite = boatSprite(
-        boat.paper,
-        boat.size / p,
-        boat.angle,
-        boat.age,
-      );
-      const x = Math.round(boat.x / p - sprite.width / 2);
-      const y = Math.round((boat.y - boat.bob) / p - sprite.height * 0.58);
-      ctx.globalAlpha = boat.alpha;
-      ctx.drawImage(sprite, x, y);
-      ctx.globalAlpha = 1;
-      boat.alpha = alpha;
-      if (boat.button) {
-        const width = Math.max(52, boat.size * 0.96);
-        const height = Math.max(49, boat.size * 0.54);
-        const safe =
-          boat.x + width / 2 > 12 &&
-          boat.x - width / 2 < this.width - 12 &&
-          boat.y > 48 &&
-          boat.y < this.height - 38;
-        boat.button.tabIndex = safe && !boat.departing ? 0 : -1;
-        boat.button.style.width = width + "px";
-        boat.button.style.height = height + "px";
-        boat.button.style.transform = `translate(${Math.round(boat.x - width / 2)}px,${Math.round(boat.y - height * 0.6 - boat.bob)}px)`;
+        : Math.sin(phase * 0.85) *
+          (0.026 + boat.hover * 0.008 + boat.kick * 0.065);
+      const world = this.camera.project(boat.x, boat.y);
+      const pose =
+        boat.rendered && this.reserved === boat && !this.transition
+          ? quantizedHull(
+              world.x,
+              world.y,
+              boat.size * this.camera.scale,
+              boat.rendered.angle,
+              p,
+            )
+          : (boat.landedPose ??
+            quantizedHull(
+              world.x,
+              world.y,
+              boat.size * this.camera.scale,
+              boat.heading + roll,
+              p,
+            ));
+      const exact = Boolean(boat.landedPose);
+      boat.landedPose = null;
+      if (exact) boat.heading = pose.angle - roll;
+      boat.rendered = pose;
+      if (
+        world.x + pose.size >= 0 &&
+        world.x - pose.size <= this.width &&
+        world.y + pose.size >= 0 &&
+        world.y - pose.size <= this.height
+      ) {
+        // Foreground paper can cross another vessel on the way down. Blend
+        // back its silhouette while they occupy the same part of the view.
+        const held = this.lastHeldPose;
+        const distance = held
+          ? Math.hypot(pose.x - held.x, (pose.y - held.y) * 1.72)
+          : Infinity;
+        const alpha =
+          boat.alpha *
+          (1 -
+            0.57 *
+              Math.max(
+                0,
+                1 - distance / Math.max(80, (held?.size ?? 0) * 0.53),
+              ));
+        contact(ctx, pose, boat, time, p, alpha);
+        drawHull(ctx, pose, p, alpha);
       }
+      if (!boat.button) continue;
+      const w = Math.max(44, pose.size + 8);
+      const h = Math.max(44, pose.size * 0.46 + 11);
+      const cx = pose.x,
+        cy = pose.y - pose.size * 0.21;
+      const visible =
+        cx + pose.size * 0.5 > 0 &&
+        cx - pose.size * 0.5 < this.width &&
+        pose.y + 4 > 0 &&
+        pose.y - pose.size * 0.49 < this.height &&
+        !boat.departing;
+      boat.hit = { cx, cy, w, h };
+      boat.button.tabIndex = visible ? 0 : -1;
+      boat.button.hidden = !visible;
+      boat.button.style.width = w + "px";
+      boat.button.style.height = h + "px";
+      boat.button.style.transform = `translate(${cx - w / 2}px,${cy - h / 2}px)`;
     }
   }
 
@@ -526,11 +544,15 @@ export class Ocean {
     for (const wave of this.ripples) {
       const t = (this.clock - wave.since) / 2;
       const fade = Math.sin(Math.PI * Math.min(1, t * 1.05)) * (1 - t);
-      const radius = (5 + 58 * (1 - Math.exp(-t * 2.1)) * wave.strength) / p;
+      const point = this.camera.project(wave.x, wave.y);
+      const radius =
+        ((5 + 40 * (1 - Math.exp(-t * 2.1)) * wave.strength) *
+          this.camera.scale) /
+        p;
       brokenRing(
         ctx,
-        wave.x / p,
-        wave.y / p,
+        point.x / p,
+        point.y / p,
         radius,
         radius * 0.41,
         t * 2,
@@ -540,8 +562,8 @@ export class Ocean {
       if (t > 0.14)
         brokenRing(
           ctx,
-          wave.x / p,
-          wave.y / p,
+          point.x / p,
+          point.y / p,
           radius * 0.75,
           radius * 0.24,
           t * 2,
@@ -552,72 +574,117 @@ export class Ocean {
   }
 
   paintForeground() {
-    const p = this.pixel;
-    const ctx = this.context;
-    if (this.transition) {
-      const tr = this.transition;
-      const relative = Math.min(1, (this.clock - tr.start) / tr.duration);
-      const t = ease(relative);
-      const progress = lerp(tr.fromFold, tr.toFold, relative);
-      const x = lerp(tr.from.x, tr.to.x, t);
-      const y = lerp(tr.from.y, tr.to.y, t);
-      const size = lerp(tr.fromSize, tr.toSize, t);
-      const angle = lerp(tr.fromAngle, tr.toAngle, t);
-      if (tr.type === "place") {
-        contact(
-          ctx,
-          {
-            ...tr.letter,
-            x: tr.to.x,
-            y: tr.to.y,
-            vx: 0.1,
-            vy: 0.1,
-            seed: 7,
-            alpha: t,
-            size: tr.toSize,
-            lift: (1 - t) * 45,
-          },
-          this.clock,
-          p,
+    const ctx = this.paperContext;
+    ctx.clearRect(0, 0, this.paperCanvas.width, this.paperCanvas.height);
+    const tr = this.transition;
+    this.lastHeldPose = null;
+    if (!tr && !this.foreground) return;
+    const flat = this.sheet();
+    // Use the same padded panel geometry and centre as the real letter.
+    const held = foldPoseAt(flat);
+    if (!tr) {
+      if (this.foreground === "open") {
+        drawPaper(ctx, 0, flat, 2);
+        this.showPose("open", poseBounds(flat));
+      } else {
+        const pose = this.foreground === "folded" ? held : this.foreground;
+        this.paintFloatingPose(pose);
+        this.showPose(this.foreground === "folded" ? "folded" : "landed", pose);
+      }
+      return;
+    }
+
+    const t = Math.min(1, Math.max(0, (this.clock - tr.start) / tr.duration));
+    const easeTime = ease(t);
+    if (tr.type === "pickup" || tr.type === "place") {
+      let from = held,
+        to;
+      if (tr.type === "pickup") {
+        const start = this.camera.project(tr.boat.x, tr.boat.y);
+        from =
+          tr.view[0] === this.width && tr.view[1] === this.height && tr.from
+            ? tr.from
+            : quantizedHull(
+                start.x,
+                start.y,
+                this.boatSize(tr.boat.factor) * this.camera.scale,
+                tr.boat.heading,
+                this.pixel,
+              );
+        to = held;
+      } else to = this.landingPose(tr);
+      const lift =
+        Math.sin(t * Math.PI) *
+        (tr.type === "place"
+          ? Math.min(34, this.height * 0.095)
+          : Math.min(11, this.height * 0.03));
+      const pose = {
+        x: lerp(from.x, to.x, easeTime),
+        y: lerp(from.y, to.y, easeTime) - lift,
+        size: lerp(from.size, to.size, easeTime),
+        angle: lerp(from.angle, to.angle, easeTime),
+      };
+      this.paintFloatingPose(pose);
+      if (t === 0) this.showPose(tr.type, from);
+    } else {
+      const progress = foldProgress(
+        (tr.type === "unfold" ? 1 - t : t) * FOLD_SECONDS,
+      );
+      const angle = foldAngle(tr.startAngle, progress);
+      if (progress === 7) this.paintFloatingPose(held);
+      else drawPaper(ctx, progress, { ...flat, angle }, 2);
+      if (t === 0)
+        this.showPose(
+          tr.type,
+          progress === 0 ? poseBounds({ ...flat, angle }) : held,
         );
+      const step = Math.min(6, Math.floor(progress));
+      if (step !== tr.lastStep) {
+        tr.lastStep = step;
+        this.options.crease(foldSteps[step], tr.type);
       }
-      this.paintHeld(tr.letter, progress, size, x, y, angle, tr.ink);
-      if (tr.fromFold !== tr.toFold) {
-        const step = Math.min(6, Math.floor(progress));
-        if (step !== tr.lastStep) {
-          tr.lastStep = step;
-          this.options.crease(foldSteps[step], tr.type);
-        }
-      }
-      if (relative === 1) this.finish();
-    } else if (this.foreground) {
-      const { size, angle, letter } = this.foreground;
-      const { x, y } = this.center();
-      this.paintHeld(letter, 7, size, x, y, angle);
+    }
+    if (t === 1) this.finish();
+  }
+
+  paintFloatingPose(pose) {
+    this.lastHeldPose = pose;
+    // Native ocean texels are retained through pickup and splashdown.
+    const pixel = this.pixel;
+    if (pixel === 2) {
+      const quantized = quantizedHull(
+        pose.x,
+        pose.y,
+        pose.size,
+        pose.angle,
+        pixel,
+      );
+      drawHull(this.paperContext, quantized, pixel);
+    } else {
+      drawHull(
+        this.context,
+        quantizedHull(pose.x, pose.y, pose.size, pose.angle, pixel),
+        pixel,
+      );
     }
   }
 
-  paintHeld(letter, progress, size, x, y, angle, ink) {
-    const p = this.pixel;
-    const ctx = this.context;
-    const radius = (size / p) * 0.43;
-    ctx.fillStyle = "rgba(14,43,50,.21)";
-    ctx.beginPath();
-    ctx.ellipse(
-      x / p,
-      y / p + (size / p) * 0.33,
-      radius,
-      radius * 0.14,
-      0,
-      0,
-      Math.PI * 2,
-    );
-    ctx.fill();
-    drawFold(ctx, letter.paper, progress, size / p, x / p, y / p, {
-      angle,
-      age: isAged(letter),
-      ink,
-    });
+  paint() {
+    const restricted = this.reduced.matches;
+    const time = restricted ? 0 : this.clock;
+    const light =
+      this.mode === "evening"
+        ? 1
+        : this.mode === "day"
+          ? 0
+          : this.mode === "rain"
+            ? 0.37
+            : (1 - Math.cos(time / 96)) * 0.27;
+    this.water.draw(time, light, this.mode === "rain" ? 1 : 0, this.camera);
+    this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    this.paintRipples();
+    this.paintBoats(time);
+    this.paintForeground();
   }
 
   tick = (timestamp) => {
@@ -634,28 +701,15 @@ export class Ocean {
     const dt = Math.min(0.12, elapsed);
     this.clock += dt;
     if (!restricted) this.advance(dt);
-    const time = restricted ? this.clock * 0.05 : this.clock;
-    const light =
-      this.mode === "evening"
-        ? 1
-        : this.mode === "day"
-          ? 0
-          : this.mode === "rain"
-            ? 0.45
-            : (1 - Math.cos(time / 96)) * 0.27;
     if (this.mode === "rain" && !restricted && Math.random() < dt * 9) {
-      this.ripple(
+      const point = this.camera.unproject(
         rand(0, this.width),
         rand(0, this.height),
-        rand(0.18, 0.42),
-        false,
       );
+      this.ripple(point.x, point.y, rand(0.18, 0.42), false);
     }
-    this.water.draw(time, light, this.mode === "rain" ? 1 : 0);
-    this.context.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    this.paintBoats(time);
-    this.paintRipples();
-    this.paintForeground();
+    this.paint();
+    this.options.sway?.(dt, restricted);
 
     if (!restricted && elapsed < 0.2) {
       this.samples.push(elapsed);
@@ -667,13 +721,8 @@ export class Ocean {
           this.pixel < 4
         ) {
           this.pixel++;
-          this.canvas.width = this.waterCanvas.width = Math.ceil(
-            this.width / this.pixel,
-          );
-          this.canvas.height = this.waterCanvas.height = Math.ceil(
-            this.height / this.pixel,
-          );
-          this.context.imageSmoothingEnabled = false;
+          if (!this.transition && !this.foreground) this.resizeBuffers();
+          else this.pixel--;
         }
       }
     }
@@ -682,17 +731,8 @@ export class Ocean {
   dispose() {
     cancelAnimationFrame(this.frame);
     this.resetObserver.disconnect();
-    this.waterCanvas.removeEventListener(
-      "webglcontextrestored",
-      this.restoreWater,
-    );
+    this.water.dispose();
     document.removeEventListener("visibilitychange", this.changeVisibility);
     this.reduced.removeEventListener("change", this.reducedListener);
   }
-}
-
-export function landingSize(width, height) {
-  return (
-    Math.max(78, Math.min(176, width * (width < height ? 0.245 : 0.119))) * 1.06
-  );
 }

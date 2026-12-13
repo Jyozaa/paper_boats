@@ -6,7 +6,7 @@
       name="viewport"
       content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#295a70" />
+    <meta name="theme-color" content="#729eb1" />
     <meta
       name="description"
       content="An ocean of anonymous letters folded into paper boats."
@@ -18,6 +18,7 @@
     <main id="experience">
       <canvas id="water" aria-hidden="true"></canvas>
       <canvas id="scene" aria-hidden="true"></canvas>
+      <canvas id="paper-motion" aria-hidden="true"></canvas>
       <div id="boats" aria-label="Passing boats"></div>
       <header id="masthead">
         <h1><span data-icon="boat" aria-hidden="true"></span>Paper Boats</h1>
@@ -63,6 +64,33 @@
           aria-pressed="false"
         ></button>
       </footer>
+      <div id="zoom" class="zoom-controls" role="group" aria-label="Ocean zoom">
+        <button
+          id="zoom-out"
+          class="icon-button"
+          type="button"
+          aria-label="Zoom out"
+          title="Zoom out"
+          data-icon="minus"
+        ></button>
+        <button
+          id="zoom-reset"
+          class="zoom-reset"
+          type="button"
+          aria-label="Reset ocean zoom"
+          title="Reset ocean zoom"
+        >
+          100%
+        </button>
+        <button
+          id="zoom-in"
+          class="icon-button"
+          type="button"
+          aria-label="Zoom in"
+          title="Zoom in"
+          data-icon="plus"
+        ></button>
+      </div>
       <dialog id="dialog" aria-labelledby="dialog-title"></dialog>
       <div id="animation-ui" hidden>
         <p id="fold-status" role="status"></p>
